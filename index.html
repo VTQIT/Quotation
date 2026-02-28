@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>QuoteMaster — Professional Quotation Generator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@400;600;700&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body,#root{height:100%;}
+  body{background:#0f1923;color:#e2e8f0;font-family:'DM Sans',sans-serif;}
+  input[type=number]::-webkit-inner-spin-button,
+  input[type=number]::-webkit-outer-spin-button{opacity:0;}
+  input:focus,textarea:focus{
+    background:rgba(250,235,180,0.12)!important;
+    outline:1px dashed #f5c842!important;
+    border-radius:2px;
+  }
+  ::-webkit-scrollbar{width:6px;height:6px;}
+  ::-webkit-scrollbar-track{background:#0f1923;}
+  ::-webkit-scrollbar-thumb{background:#2d4a6b;border-radius:3px;}
+  .dash-card{transition:transform .2s,box-shadow .2s;cursor:default;}
+  .dash-card:hover{transform:translateY(-2px);box-shadow:0 8px 30px rgba(0,0,0,.4)!important;}
+  .q-row:hover > div{background:rgba(245,200,66,0.04);}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:none;}}
+  .fade-in{animation:fadeIn .3s ease forwards;}
+  @keyframes spin{to{transform:rotate(360deg);}}
+  .spin{display:inline-block;animation:spin 1s linear infinite;}
+  @keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+  .shimmer{
+    background:linear-gradient(90deg,#7c3aed,#a78bfa,#7c3aed);
+    background-size:200% 100%;
+    animation:shimmer 1.2s ease infinite;
+  }
+  @media print{
+    .np{display:none!important;}
+    body{background:#fff;}
+  }
+  @media(max-width:600px){
+    .dash-grid{grid-template-columns:1fr 90px 70px 70px!important;}
+    .dash-col-hide{display:none!important;}
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useRef,useEffect}=React;
+
+// ── PERSISTENCE ───────────────────────────────────────────────────────────────
+const LS={
+  get:(k,fb)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):fb;}catch{return fb;}},
+  set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch{}},
+};
+
+// ── CONSTANTS ─────────────────────────────────────────────────────────────────
+const LOGO_URL="https://github.com/VTQIT/metal-gear-map/blob/main/M&N.jpg?raw=true";
+const ADMIN={username:"Noel",password:"admin@userNOEL"};
+const CURRENCIES=[
+  {code:"PHP",sym:"₱"},{code:"NGN",sym:"₦"},{code:"USD",sym:"$"},{code:"GBP",sym:"£"},
+  {code:"EUR",sym:"€"},{code:"GHS",sym:"₵"},{code:"ZAR",sym:"R"},
+  {code:"KES",sym:"KSh"},{code:"CAD",sym:"CA$"},{code:"AUD",sym:"A$"},
+];
+const symOf=(code)=>CURRENCIES.find(c=>c.code===code)?.sym??code;
+const uid=()=>Math.random().toString(36).slice(2,10);
+const num=(v)=>isFinite(+v)&&v!==""?+v:0;
+const fmtN=(n)=>num(n).toLocaleString("en-US",{minimumFractionDigits:0});
+const fmtDate=(iso)=>iso?new Date(iso).toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric"}):"—";
+
+const blankItem=()=>({id:uid(),qty:"",desc:"",unit:"",amount:""});
+const blankSec=(title="SECTION 1")=>({
+  id:uid(),title,
+  subtitle:"FABRICATION AND INSTALLATION OF A KITCHEN CABINET (TOP AND BASE)",
+  items:Array.from({length:5},blankItem),
+  materialCost:"",cutting:"",transport:"",labour:"",
+});
+const blankDoc=()=>({
+  id:uid(),
+  title:"QUOTATION FOR PROCESSING AND INSTALLATION OF WOODEN KITCHEN CABINET AND ACCESSORIES.",
+  currency:"PHP",
+  sections:[blankSec("SECTION 1")],
+  preparedBy:"",contact:"",email:"",preparedFor:"",
+  logo:null,
+  status:"draft",
+  createdAt:new Date().toISOString(),
+  updatedAt:new Date().toISOString(),
+});
+
+// ── STATUS CONFIG ──────────────────────────────────────────────────────────────
+const STATUS_COLORS={draft:"#94a3b8",sent:"#38bdf8",accepted:"#4ade80",rejected:"#f87171",paid:"#a78bfa"};
+
+// ── SHARED COMPONENTS ─────────────────────────────────────────────────────────
+const Btn=({children,onClick,color="#1e4d8c",text="#fff",small,disabled,style:s={}})=>(
+  <button onClick={onClick} disabled={disabled} style={{
+    background:color,color:text,border:"none",borderRadius:6,
+    padding:small?"4px 10px":"7px 16px",fontWeight:600,
+    fontSize:small?11:13,cursor:disabled?"not-allowed":"pointer",
+    fontFamily:"'DM Sans',sans-serif",display:"inline-flex",
+    alignItems:"center",gap:4,opacity:disabled?.6:1,
+    transition:"filter .15s",...s,
+  }}
+  onMouseOver={e=>{if(!disabled)e.currentTarget.style.filter="brightness(1.15)";}}
+  onMouseOut={e=>{e.currentTarget.style.filter="none";}}
+  >{children}</button>
+);
+
+const StatusBadge=({s})=>(
+  <span style={{
+    background:STATUS_COLORS[s]+"22",color:STATUS_COLORS[s],
+    borderRadius:20,padding:"2px 10px",fontSize:11,fontWeight:700,
+    textTransform:"uppercase",letterSpacing:.5,
+    border:`1px solid ${STATUS_COLORS[s]}55`,whiteSpace:"nowrap",
+  }}>{s}</span>
+);
+
+// ── QUOTATION TABLE STYLES ────────────────────────────────────────────────────
+const QF="'Times New Roman',Times,serif";
+const BD="1px solid #111";
+const thS=(ex={})=>({border:BD,padding:"3px 5px",fontSize:12,fontFamily:QF,fontWeight:"bold",textAlign:"center",background:"#fff",verticalAlign:"middle",...ex});
+const tdS=(ex={})=>({border:BD,padding:"3px 5px",fontSize:12,fontFamily:QF,verticalAlign:"middle",background:"transparent",...ex});
+const inpS=(ex={})=>({width:"100%",border:"none",outline:"none",background:"transparent",fontFamily:QF,fontSize:12,color:"#111",padding:0,...ex});
+
+// ── SECTION COMPONENT ─────────────────────────────────────────────────────────
+function Section({sec,sym,total,onChange,onDelete}){
+  const set=(p)=>onChange({...sec,...p});
+  const setItem=(id,p)=>onChange({...sec,items:sec.items.map(it=>it.id===id?{...it,...p}:it)});
+  const calcAmt=(q,u)=>num(q)*num(u)>0?String(num(q)*num(u)):"";
+
+  const itemsTotal=sec.items.reduce((s,it)=>s+num(it.amount),0);
+  const materialCostVal=sec.materialCost!==""?num(sec.materialCost):itemsTotal;
+  const secTotal=materialCostVal+num(sec.cutting)+num(sec.transport)+num(sec.labour);
+
+  return(<>
+    <tr>
+      <td colSpan={5} style={tdS({textAlign:"center",fontWeight:"bold",fontSize:13,padding:"5px"})}>
+        <input value={sec.title} onChange={e=>set({title:e.target.value})}
+          style={inpS({textAlign:"center",fontWeight:"bold",fontSize:13,width:"90%"})}/>
+      </td>
+      <td style={tdS({textAlign:"center"})} className="np">
+        {total>1&&<Btn onClick={onDelete} color="#c0392b" small>✕</Btn>}
+      </td>
+    </tr>
+    <tr>
+      <td colSpan={6} style={tdS({fontWeight:"bold",padding:"4px 6px"})}>
+        <input value={sec.subtitle} onChange={e=>set({subtitle:e.target.value})} style={inpS({fontWeight:"bold"})}/>
+      </td>
+    </tr>
+    <tr>
+      <td colSpan={5} style={tdS({textAlign:"center",fontWeight:"bold",textDecoration:"underline"})}>DESCRIPTION</td>
+      <td style={tdS()} className="np"/>
+    </tr>
+    {sec.items.map((it,i)=>(
+      <tr key={it.id} style={{background:i%2===0?"#fff":"#f7f6f2"}}>
+        <td style={tdS({textAlign:"center",width:34,color:"#555",fontSize:11})}>{i+1}</td>
+        <td style={tdS({width:48})}>
+          <input type="number" min="0" value={it.qty}
+            onChange={e=>setItem(it.id,{qty:e.target.value,amount:calcAmt(e.target.value,it.unit)})}
+            style={inpS({textAlign:"center"})}/>
+        </td>
+        <td style={tdS({minWidth:180})}>
+          <input value={it.desc} onChange={e=>setItem(it.id,{desc:e.target.value})}
+            placeholder="Item description…" style={inpS()}/>
+        </td>
+        <td style={tdS({width:88})}>
+          <input type="number" min="0" value={it.unit}
+            onChange={e=>setItem(it.id,{unit:e.target.value,amount:calcAmt(it.qty,e.target.value)})}
+            style={inpS({textAlign:"right"})}/>
+        </td>
+        <td style={tdS({width:88})}>
+          <input type="number" min="0" value={it.amount}
+            onChange={e=>setItem(it.id,{amount:e.target.value})}
+            style={inpS({textAlign:"right",fontWeight:"600"})}/>
+        </td>
+        <td style={tdS({width:28,textAlign:"center"})} className="np">
+          <button onClick={()=>onChange({...sec,items:sec.items.filter(x=>x.id!==it.id)})}
+            style={{background:"none",border:"none",color:"#c0392b",cursor:"pointer",fontSize:13}}>✕</button>
+        </td>
+      </tr>
+    ))}
+    <tr className="np">
+      <td colSpan={6} style={tdS({padding:"4px 6px"})}>
+        <Btn onClick={()=>onChange({...sec,items:[...sec.items,blankItem()]})} color="#2c7a4b" small>+ Add Row</Btn>
+      </td>
+    </tr>
+    <tr>
+      <td colSpan={4} style={tdS({textAlign:"right",fontWeight:"bold",paddingRight:8})}>Total</td>
+      <td style={tdS({background:"#d9d9d9",fontWeight:"bold",textAlign:"right"})}>{fmtN(itemsTotal)}</td>
+      <td style={tdS()} className="np"/>
+    </tr>
+    <tr>
+      <td colSpan={2} style={tdS()}/>
+      <td colSpan={2} style={tdS({fontWeight:"bold",textDecoration:"underline",paddingLeft:8})}>SUMMARY — {sec.title}</td>
+      <td style={tdS()}/><td style={tdS()} className="np"/>
+    </tr>
+    <tr style={{background:"#efefef"}}>
+      <td colSpan={2} style={tdS()}/>
+      <td colSpan={2} style={tdS({paddingLeft:12,fontSize:11})}>
+        <input value={sec.materialLabel!=null?sec.materialLabel:"MATERIAL COST"}
+          onChange={e=>set({materialLabel:e.target.value})}
+          style={inpS({fontSize:11,textTransform:"uppercase",letterSpacing:0.3})}/>
+      </td>
+      <td style={tdS({fontWeight:"bold",textAlign:"right"})}>
+        <input type="number" min="0"
+          value={sec.materialCost!==""?sec.materialCost:itemsTotal}
+          onChange={e=>set({materialCost:e.target.value})}
+          placeholder={fmtN(itemsTotal)}
+          style={inpS({textAlign:"right",fontWeight:"bold"})}/>
+      </td>
+      <td style={tdS()} className="np"/>
+    </tr>
+    {[
+      ["CUTTING OF SHEETS INTO PARTS","cutting","cuttingLabel",sec.cutting,sec.cuttingLabel],
+      ["TRANSPORTATION","transport","transportLabel",sec.transport,sec.transportLabel],
+      ["LABOUR","labour","labourLabel",sec.labour,sec.labourLabel],
+    ].map(([defLabel,key,labelKey,val,customLabel])=>(
+      <tr key={key} style={{background:"#efefef"}}>
+        <td colSpan={2} style={tdS()}/>
+        <td colSpan={2} style={tdS({paddingLeft:12,fontSize:11})}>
+          <input value={customLabel!=null?customLabel:defLabel}
+            onChange={e=>set({[labelKey]:e.target.value})}
+            style={inpS({fontSize:11,textTransform:"uppercase",letterSpacing:0.3})}/>
+        </td>
+        <td style={tdS({fontWeight:"bold",textAlign:"right"})}>
+          <input type="number" min="0" value={val} onChange={e=>set({[key]:e.target.value})}
+            style={inpS({textAlign:"right",fontWeight:"bold"})}/>
+        </td>
+        <td style={tdS()} className="np"/>
+      </tr>
+    ))}
+    <tr>
+      <td colSpan={3} style={tdS()}/>
+      <td style={tdS({textAlign:"right",fontWeight:"bold",paddingRight:8})}>Section total</td>
+      <td style={tdS({fontWeight:"bold",fontSize:15,textAlign:"right",borderTop:"2px solid #000"})}>
+        <span style={{marginRight:3}}>{sym}</span>
+        <span style={{fontSize:16}}>{fmtN(secTotal)}</span>
+      </td>
+      <td style={tdS()} className="np"/>
+    </tr>
+    <tr><td colSpan={6} style={{height:8,border:"none"}}/></tr>
+  </>);
+}
+
+// ── QUOTATION DOCUMENT ────────────────────────────────────────────────────────
+function QuotationDoc({doc,onChange,docRef}){
+  const sym=symOf(doc.currency);
+  const updSec=(id,fn)=>onChange({...doc,sections:doc.sections.map(s=>s.id===id?fn(s):s)});
+  const delSec=(id)=>onChange({...doc,sections:doc.sections.filter(s=>s.id!==id)});
+  const logoInputRef=useRef();
+
+  const grandTotal=doc.sections.reduce((s,sec)=>{
+    const iT=sec.items.reduce((a,it)=>a+num(it.amount),0);
+    const matVal=sec.materialCost!==""?num(sec.materialCost):iT;
+    return s+matVal+num(sec.cutting)+num(sec.transport)+num(sec.labour);
+  },0);
+
+  const handleLogoUpload=(e)=>{
+    const file=e.target.files[0];
+    if(!file)return;
+    if(!file.type.startsWith("image/")){alert("Please select an image file.");return;}
+    if(file.size>5*1024*1024){alert("Image must be under 5MB.");return;}
+    const reader=new FileReader();
+    reader.onload=(ev)=>onChange({...doc,logo:ev.target.result});
+    reader.readAsDataURL(file);
+  };
+
+  const activeLogo=doc.logo||LOGO_URL;
+
+  return(
+    <div ref={docRef} style={{
+      background:"#fff",border:"2px solid #111",
+      padding:"12px 12px 16px",fontFamily:QF,color:"#111",
+      width:"100%",boxSizing:"border-box",
+    }}>
+      {/* Logo + Title */}
+      <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:6}}>
+        <div style={{position:"relative",flexShrink:0,width:80,height:80}}>
+          <img src={activeLogo} alt="Logo"
+            style={{width:80,height:80,objectFit:"contain",borderRadius:"50%",border:"1px solid #ccc",display:"block",background:"#fafafa"}}
+            onError={e=>{e.target.src=LOGO_URL;}}/>
+          {/* Hover overlay */}
+          <div className="np" style={{position:"absolute",inset:0,borderRadius:"50%",
+            background:"rgba(0,0,0,0)",display:"flex",alignItems:"center",justifyContent:"center",
+            cursor:"pointer",transition:"background .2s"}}
+            onMouseOver={e=>{e.currentTarget.style.background="rgba(0,0,0,0.45)";e.currentTarget.querySelector("span").style.opacity=1;}}
+            onMouseOut={e=>{e.currentTarget.style.background="rgba(0,0,0,0)";e.currentTarget.querySelector("span").style.opacity=0;}}
+            onClick={()=>logoInputRef.current?.click()}>
+            <span style={{color:"#fff",fontSize:22,opacity:0,transition:"opacity .2s",pointerEvents:"none"}}>📷</span>
+          </div>
+          <input ref={logoInputRef} type="file" accept="image/*" className="np"
+            style={{display:"none"}} onChange={handleLogoUpload}/>
+        </div>
+        {/* Small change/remove buttons */}
+        <div className="np" style={{display:"flex",flexDirection:"column",gap:3,marginLeft:-4}}>
+          <button onClick={()=>logoInputRef.current?.click()}
+            style={{background:"#1a3a5c",color:"#fff",border:"none",borderRadius:4,
+              padding:"2px 8px",fontSize:9,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",fontWeight:700,
+              boxShadow:"0 1px 4px rgba(0,0,0,.3)",whiteSpace:"nowrap"}}>📷 Change</button>
+          {doc.logo&&<button onClick={()=>onChange({...doc,logo:null})}
+            style={{background:"#c0392b",color:"#fff",border:"none",borderRadius:4,
+              padding:"2px 8px",fontSize:9,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",fontWeight:700,
+              whiteSpace:"nowrap"}}>✕ Reset</button>}
+        </div>
+        <div style={{flex:1,border:BD,padding:"7px 10px",textAlign:"center",fontWeight:"bold",fontSize:13}}>
+          <textarea rows={2} value={doc.title} onChange={e=>onChange({...doc,title:e.target.value})}
+            style={inpS({fontSize:13,fontWeight:"bold",textAlign:"center",resize:"none",width:"100%"})}/>
+        </div>
+      </div>
+
+      <table style={{width:"100%",borderCollapse:"collapse",tableLayout:"fixed"}}>
+        <thead>
+          <tr>
+            <th style={thS({width:34})}>S/N</th>
+            <th style={thS({width:48})}>QTY</th>
+            <th style={thS()}>DESCRIPTION</th>
+            <th style={thS({width:88})}>AMT/UNIT</th>
+            <th style={thS({width:88})}>AMOUNT</th>
+            <th style={{...thS({width:28}),border:"none"}} className="np"/>
+          </tr>
+        </thead>
+        <tbody>
+          {doc.sections.map((sec,si)=>(
+            <Section key={sec.id} sec={sec} sym={sym} total={doc.sections.length}
+              onChange={u=>updSec(sec.id,()=>u)} onDelete={()=>delSec(sec.id)}/>
+          ))}
+          {doc.sections.length>1&&(
+            <tr style={{background:"#e4e4e4"}}>
+              <td colSpan={3} style={tdS()}/>
+              <td style={tdS({textAlign:"right",fontWeight:"bold",fontSize:13,paddingRight:8})}>GRAND TOTAL</td>
+              <td style={tdS({fontWeight:"bold",fontSize:16,textAlign:"right",borderTop:"3px double #000"})}>
+                {sym}{fmtN(grandTotal)}
+              </td>
+              <td style={tdS()} className="np"/>
+            </tr>
+          )}
+          {/* Footer fields */}
+          <tr>
+            <td colSpan={6} style={{border:BD,padding:"8px 8px 6px",verticalAlign:"top"}}>
+              <div style={{display:"grid",gridTemplateColumns:"max-content 1fr",gap:"4px 10px",fontSize:12,fontFamily:QF}}>
+                <span style={{fontWeight:"bold"}}>PREPARED BY:</span>
+                <input value={doc.preparedBy} onChange={e=>onChange({...doc,preparedBy:e.target.value})}
+                  style={inpS({borderBottom:"1px solid #aaa"})} placeholder="Full name"/>
+                <span style={{fontWeight:"bold"}}>CONTACT:</span>
+                <div style={{display:"flex",gap:6,alignItems:"center"}}>
+                  <input value={doc.contact} onChange={e=>onChange({...doc,contact:e.target.value})}
+                    style={inpS({flex:"1 1 120px",borderBottom:"1px solid #aaa"})} placeholder="Phone number"/>
+                  <span style={{whiteSpace:"nowrap",fontSize:11}}>E-mail:</span>
+                  <input value={doc.email} onChange={e=>onChange({...doc,email:e.target.value})}
+                    style={inpS({flex:"2 1 160px",borderBottom:"1px solid #aaa",color:"#1a5276"})} placeholder="email@example.com"/>
+                </div>
+                <span style={{fontWeight:"bold"}}>PREPARED FOR:</span>
+                <input value={doc.preparedFor} onChange={e=>onChange({...doc,preparedFor:e.target.value})}
+                  style={inpS({borderBottom:"1px solid #aaa"})} placeholder="Client name / company"/>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ── LOGIN PAGE ────────────────────────────────────────────────────────────────
+function LoginPage({onLogin}){
+  const [user,setUser]=useState("");
+  const [pass,setPass]=useState("");
+  const [err,setErr]=useState("");
+  const [loading,setLoading]=useState(false);
+  const [showPass,setShowPass]=useState(false);
+
+  const handle=async()=>{
+    if(!user.trim()||!pass){setErr("Please enter username and password.");return;}
+    setLoading(true);setErr("");
+    await new Promise(r=>setTimeout(r,650));
+    if(user.trim()===ADMIN.username&&pass===ADMIN.password){
+      onLogin({username:user.trim(),role:"admin",loginAt:new Date().toISOString()});
+    }else{
+      setErr("Invalid username or password.");
+    }
+    setLoading(false);
+  };
+
+  return(
+    <div style={{
+      minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",
+      background:"linear-gradient(135deg,#0f1923 0%,#1a2d45 50%,#0f1923 100%)",
+      padding:16,position:"relative",overflow:"hidden",
+    }}>
+      {[200,320,440].map((s,i)=>(
+        <div key={i} style={{position:"absolute",top:"50%",left:"50%",
+          transform:"translate(-50%,-50%)",width:s,height:s,borderRadius:"50%",
+          border:"1px solid rgba(245,200,66,0.07)",pointerEvents:"none"}}/>
+      ))}
+      <div className="fade-in" style={{
+        background:"rgba(13,22,32,0.96)",backdropFilter:"blur(20px)",
+        border:"1px solid rgba(245,200,66,0.18)",borderRadius:16,
+        padding:"44px 36px",width:"100%",maxWidth:400,
+        boxShadow:"0 30px 80px rgba(0,0,0,.7)",position:"relative",
+      }}>
+        <div style={{textAlign:"center",marginBottom:30}}>
+          <img src={LOGO_URL} alt="Logo" style={{width:88,height:88,objectFit:"contain",borderRadius:"50%",
+            border:"2px solid rgba(245,200,66,0.35)",background:"#fff",padding:4,marginBottom:12}}
+            onError={e=>e.target.style.display="none"}/>
+          <div style={{fontFamily:"'Crimson Pro',serif",fontSize:27,fontWeight:700,color:"#f5c842",letterSpacing:.5}}>
+            QuoteMaster
+          </div>
+          <div style={{color:"#4a5568",fontSize:13,marginTop:3}}>Admin Portal — Secure Access</div>
+        </div>
+
+        {err&&<div style={{background:"rgba(248,113,113,0.1)",border:"1px solid rgba(248,113,113,0.3)",
+          borderRadius:7,padding:"9px 13px",color:"#fca5a5",fontSize:13,marginBottom:16}}>⚠ {err}</div>}
+
+        <div style={{marginBottom:14}}>
+          <label style={{display:"block",fontSize:11,fontWeight:700,color:"#64748b",marginBottom:5,
+            letterSpacing:.8,textTransform:"uppercase"}}>Username</label>
+          <input value={user} onChange={e=>setUser(e.target.value)}
+            style={{width:"100%",background:"rgba(255,255,255,0.05)",border:"1px solid rgba(255,255,255,0.12)",
+              borderRadius:8,padding:"10px 14px",color:"#e2e8f0",fontSize:14,outline:"none",fontFamily:"inherit"}}
+            placeholder="Enter username" onKeyDown={e=>e.key==="Enter"&&handle()}/>
+        </div>
+        <div style={{marginBottom:24}}>
+          <label style={{display:"block",fontSize:11,fontWeight:700,color:"#64748b",marginBottom:5,
+            letterSpacing:.8,textTransform:"uppercase"}}>Password</label>
+          <div style={{position:"relative"}}>
+            <input type={showPass?"text":"password"} value={pass} onChange={e=>setPass(e.target.value)}
+              style={{width:"100%",background:"rgba(255,255,255,0.05)",border:"1px solid rgba(255,255,255,0.12)",
+                borderRadius:8,padding:"10px 40px 10px 14px",color:"#e2e8f0",fontSize:14,outline:"none",fontFamily:"inherit"}}
+              placeholder="Enter password" onKeyDown={e=>e.key==="Enter"&&handle()}/>
+            <button onClick={()=>setShowPass(p=>!p)}
+              style={{position:"absolute",right:12,top:"50%",transform:"translateY(-50%)",
+                background:"none",border:"none",color:"#64748b",cursor:"pointer",fontSize:16}}>
+              {showPass?"🙈":"👁"}
+            </button>
+          </div>
+        </div>
+        <Btn onClick={handle} disabled={loading} color="#f5c842" text="#0f1923"
+          style={{width:"100%",justifyContent:"center",fontSize:15,padding:"11px 0",fontWeight:700}}>
+          {loading?<span className="spin">⟳</span>:"🔐"}{loading?" Verifying…":" Sign In"}
+        </Btn>
+        <p style={{textAlign:"center",marginTop:16,fontSize:11,color:"#2d3748"}}>Authorized personnel only</p>
+      </div>
+    </div>
+  );
+}
+
+// ── ADMIN DASHBOARD ───────────────────────────────────────────────────────────
+function Dashboard({saved,onNew,onEdit,onDelete,onLogout,session}){
+  const [search,setSearch]=useState("");
+  const [fStatus,setFStatus]=useState("all");
+  const [fCur,setFCur]=useState("all");
+  const [sortBy,setSortBy]=useState("newest");
+  const [confirmId,setConfirmId]=useState(null);
+
+  const filtered=saved
+    .filter(d=>{
+      const q=search.toLowerCase();
+      return(!q||d.title.toLowerCase().includes(q)||
+        (d.preparedFor||"").toLowerCase().includes(q)||
+        (d.preparedBy||"").toLowerCase().includes(q))&&
+        (fStatus==="all"||d.status===fStatus)&&
+        (fCur==="all"||d.currency===fCur);
+    })
+    .sort((a,b)=>{
+      if(sortBy==="newest")return new Date(b.createdAt)-new Date(a.createdAt);
+      if(sortBy==="oldest")return new Date(a.createdAt)-new Date(b.createdAt);
+      return(a.preparedFor||"").localeCompare(b.preparedFor||"");
+    });
+
+  const stats={
+    total:saved.length,
+    draft:saved.filter(d=>d.status==="draft").length,
+    sent:saved.filter(d=>d.status==="sent").length,
+    accepted:saved.filter(d=>d.status==="accepted").length,
+    paid:saved.filter(d=>d.status==="paid").length,
+  };
+
+  return(
+    <div style={{padding:"24px 20px 60px",maxWidth:1100,margin:"0 auto"}} className="fade-in">
+      {/* Header */}
+      <div style={{display:"flex",alignItems:"flex-start",gap:14,marginBottom:28,flexWrap:"wrap"}}>
+        <img src={LOGO_URL} alt="Logo" style={{width:54,height:54,objectFit:"contain",borderRadius:"50%",
+          border:"2px solid rgba(245,200,66,0.4)",background:"#fff",padding:3}}
+          onError={e=>e.target.style.display="none"}/>
+        <div style={{flex:1,minWidth:160}}>
+          <h1 style={{fontFamily:"'Crimson Pro',serif",fontSize:28,color:"#f5c842",fontWeight:700,marginBottom:2}}>
+            Admin Dashboard
+          </h1>
+          <div style={{color:"#4a5568",fontSize:13}}>
+            Welcome, <span style={{color:"#94a3b8",fontWeight:600}}>{session.username}</span> · {fmtDate(new Date().toISOString())}
+          </div>
+        </div>
+        <Btn onClick={onNew} color="#f5c842" text="#0f1923" style={{fontWeight:700}}>+ New Quotation</Btn>
+        <Btn onClick={onLogout} color="rgba(248,113,113,0.12)" text="#fca5a5"
+          style={{border:"1px solid rgba(248,113,113,0.3)"}}>⏏ Logout</Btn>
+      </div>
+
+      {/* Stats */}
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:12,marginBottom:28}}>
+        {[
+          {label:"Total",val:stats.total,icon:"📋",color:"#38bdf8"},
+          {label:"Drafts",val:stats.draft,icon:"✏️",color:"#94a3b8"},
+          {label:"Sent",val:stats.sent,icon:"📤",color:"#38bdf8"},
+          {label:"Accepted",val:stats.accepted,icon:"✅",color:"#4ade80"},
+          {label:"Paid",val:stats.paid,icon:"💰",color:"#a78bfa"},
+        ].map(({label,val,icon,color})=>(
+          <div key={label} className="dash-card" style={{
+            background:"rgba(255,255,255,0.04)",
+            border:`1px solid ${color}22`,borderLeft:`3px solid ${color}`,
+            borderRadius:10,padding:"14px 16px",
+          }}>
+            <div style={{fontSize:20,marginBottom:4}}>{icon}</div>
+            <div style={{fontSize:28,fontWeight:800,color,lineHeight:1}}>{val}</div>
+            <div style={{fontSize:11,color:"#4a5568",marginTop:4,fontWeight:500,
+              textTransform:"uppercase",letterSpacing:.6}}>{label}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Filters */}
+      <div style={{display:"flex",gap:8,marginBottom:14,flexWrap:"wrap",alignItems:"center"}}>
+        <div style={{position:"relative",flex:"1 1 200px"}}>
+          <span style={{position:"absolute",left:10,top:"50%",transform:"translateY(-50%)",color:"#4a5568",fontSize:14}}>🔍</span>
+          <input value={search} onChange={e=>setSearch(e.target.value)}
+            placeholder="Search title, client, preparer…"
+            style={{width:"100%",background:"rgba(255,255,255,0.05)",border:"1px solid rgba(255,255,255,0.1)",
+              borderRadius:8,padding:"8px 12px 8px 32px",color:"#e2e8f0",fontSize:13,outline:"none",fontFamily:"inherit"}}/>
+        </div>
+        {[["Status",fStatus,setFStatus,["all","draft","sent","accepted","rejected","paid"]],
+          ["Cur",fCur,setFCur,["all",...CURRENCIES.map(c=>c.code)]],
+          ["Sort",sortBy,setSortBy,["newest","oldest","client"]],
+        ].map(([label,val,setVal,opts])=>(
+          <select key={label} value={val} onChange={e=>setVal(e.target.value)}
+            style={{background:"rgba(255,255,255,0.05)",border:"1px solid rgba(255,255,255,0.1)",
+              borderRadius:8,padding:"8px 10px",color:"#e2e8f0",fontSize:12,outline:"none",
+              cursor:"pointer",fontFamily:"inherit"}}>
+            {opts.map(o=>(
+              <option key={o} value={o} style={{background:"#1a2d45",color:"#e2e8f0"}}>
+                {label==="Sort"?{newest:"Newest",oldest:"Oldest",client:"By Client"}[o]
+                  :o.charAt(0).toUpperCase()+o.slice(1)}
+              </option>
+            ))}
+          </select>
+        ))}
+        <span style={{fontSize:12,color:"#4a5568"}}>{filtered.length} result{filtered.length!==1?"s":""}</span>
+      </div>
+
+      {/* List */}
+      {filtered.length===0?(
+        <div style={{textAlign:"center",padding:"60px 20px"}}>
+          <div style={{fontSize:48,marginBottom:12}}>📭</div>
+          <div style={{fontSize:16,fontWeight:600,color:"#4a5568"}}>No quotations found</div>
+          <div style={{fontSize:13,color:"#2d3748",marginTop:6}}>Create one to get started</div>
+        </div>
+      ):(
+        <div style={{background:"rgba(255,255,255,0.03)",border:"1px solid rgba(255,255,255,0.08)",
+          borderRadius:12,overflow:"hidden"}}>
+          {/* Header row */}
+          <div style={{display:"grid",gridTemplateColumns:"1fr 110px 70px 70px 95px 105px",
+            padding:"9px 16px",background:"rgba(245,200,66,0.05)",
+            borderBottom:"1px solid rgba(255,255,255,0.06)",
+            fontSize:10,fontWeight:700,color:"#4a5568",textTransform:"uppercase",letterSpacing:.8}}>
+            {["Quotation / Client","Date","Currency","Sections","Status","Actions"].map(h=>(
+              <div key={h}>{h}</div>
+            ))}
+          </div>
+          {filtered.map(d=>(
+            <div key={d.id} className="q-row" style={{
+              display:"grid",gridTemplateColumns:"1fr 110px 70px 70px 95px 105px",
+              padding:"11px 16px",borderBottom:"1px solid rgba(255,255,255,0.05)",
+              alignItems:"center",transition:"background .15s",
+            }}>
+              <div style={{overflow:"hidden"}}>
+                <div style={{fontWeight:600,fontSize:13,color:"#e2e8f0",
+                  whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:240,marginBottom:2}}>
+                  {d.title.length>50?d.title.slice(0,50)+"…":d.title}
+                </div>
+                <div style={{fontSize:11,color:"#4a5568"}}>
+                  {d.preparedFor||"—"}{d.preparedBy?` · by ${d.preparedBy}`:""}
+                </div>
+              </div>
+              <div style={{fontSize:11,color:"#64748b"}}>{fmtDate(d.createdAt)}</div>
+              <div style={{fontSize:12,color:"#64748b",fontWeight:600}}>{d.currency}</div>
+              <div style={{fontSize:12,color:"#64748b"}}>{d.sections?.length??0} sec</div>
+              <div><StatusBadge s={d.status}/></div>
+              <div style={{display:"flex",gap:5}}>
+                <Btn onClick={()=>onEdit(d)} color="rgba(56,189,248,0.12)" text="#38bdf8"
+                  style={{border:"1px solid rgba(56,189,248,0.25)",padding:"4px 10px",fontSize:11}}>Edit</Btn>
+                <Btn onClick={()=>setConfirmId(d.id)} color="rgba(248,113,113,0.12)" text="#fca5a5"
+                  style={{border:"1px solid rgba(248,113,113,0.25)",padding:"4px 10px",fontSize:11}}>Del</Btn>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Delete modal */}
+      {confirmId&&(
+        <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.75)",display:"flex",
+          alignItems:"center",justifyContent:"center",zIndex:999,padding:16}}>
+          <div className="fade-in" style={{background:"#1a2d45",
+            border:"1px solid rgba(248,113,113,0.3)",borderRadius:12,
+            padding:"28px 32px",maxWidth:320,width:"100%",textAlign:"center",
+            boxShadow:"0 20px 60px rgba(0,0,0,.6)"}}>
+            <div style={{fontSize:40,marginBottom:10}}>🗑️</div>
+            <div style={{fontSize:16,fontWeight:700,color:"#e2e8f0",marginBottom:8}}>Delete Quotation?</div>
+            <div style={{fontSize:13,color:"#64748b",marginBottom:22}}>This cannot be undone.</div>
+            <div style={{display:"flex",gap:10,justifyContent:"center"}}>
+              <Btn onClick={()=>setConfirmId(null)} color="rgba(255,255,255,0.07)" text="#94a3b8">Cancel</Btn>
+              <Btn onClick={()=>{onDelete(confirmId);setConfirmId(null);}} color="#c0392b">Delete</Btn>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── EDITOR PAGE ───────────────────────────────────────────────────────────────
+function EditorPage({doc,onDocChange,onSave,onBackToDash}){
+  const [msg,setMsg]=useState("");
+  const [busy,setBusy]=useState(false);
+  const docRef=useRef();
+  const flash=(m,dur=3000)=>{setMsg(m);setTimeout(()=>setMsg(""),dur);};
+
+  const saveDoc=()=>{
+    onSave({...doc,updatedAt:new Date().toISOString()});
+    flash("✅ Saved!");
+  };
+
+  const printPDF=()=>{
+    const html=docRef.current.outerHTML;
+    const w=window.open("","_blank");
+    w.document.write(`<!DOCTYPE html><html><head><title>Quotation</title>
+      <style>
+        *{box-sizing:border-box;}
+        body{margin:16px;font-family:'Times New Roman',Times,serif;}
+        .np{display:none!important;}
+        input,textarea{border:none!important;outline:none;background:transparent;
+          font-family:inherit;font-size:inherit;font-weight:inherit;color:inherit;padding:0;width:100%;}
+        table{border-collapse:collapse;width:100%;}
+        img{border-radius:50%;}
+        @page{margin:12mm;size:A4;}
+      </style></head><body>${html}</body></html>`);
+    w.document.close();
+    setTimeout(()=>{w.focus();w.print();},500);
+  };
+
+  const saveAsImage=async()=>{
+    setBusy(true);flash("⏳ Building image — please wait…",15000);
+    try{
+      if(!window.html2canvas){
+        await new Promise((res,rej)=>{
+          const s=document.createElement("script");
+          s.src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js";
+          s.onload=res;s.onerror=rej;
+          document.head.appendChild(s);
+        });
+      }
+      const el=docRef.current;
+      const wrapper=document.createElement("div");
+      wrapper.style.cssText=`position:fixed;top:-99999px;left:-99999px;
+        background:#fff;font-family:'Times New Roman',Times,serif;
+        padding:20px;width:${el.offsetWidth}px;`;
+      const clone=el.cloneNode(true);
+      clone.querySelectorAll(".np").forEach(e=>e.remove());
+      clone.querySelectorAll("input,textarea").forEach(inp=>{
+        const sp=document.createElement("span");
+        sp.textContent=inp.value||inp.placeholder||"";
+        sp.style.cssText=`font-family:'Times New Roman',Times,serif;
+          font-size:${inp.style.fontSize||"12px"};
+          font-weight:${inp.style.fontWeight||"normal"};
+          color:${inp.style.color||"#111"};
+          display:inline;white-space:pre-wrap;`;
+        inp.replaceWith(sp);
+      });
+      wrapper.appendChild(clone);
+      document.body.appendChild(wrapper);
+      await new Promise(r=>setTimeout(r,150));
+
+      const canvas=await window.html2canvas(clone,{
+        scale:3,useCORS:true,allowTaint:true,backgroundColor:"#fff",
+        logging:false,width:clone.scrollWidth,height:clone.scrollHeight,
+        onclone:(cd)=>cd.querySelectorAll("img").forEach(i=>{i.crossOrigin="anonymous";}),
+      });
+      document.body.removeChild(wrapper);
+
+      const final=document.createElement("canvas");
+      const PAD=24;
+      final.width=canvas.width+PAD*2;
+      final.height=canvas.height+PAD*2;
+      const ctx=final.getContext("2d");
+      ctx.fillStyle="#fff";ctx.fillRect(0,0,final.width,final.height);
+      ctx.drawImage(canvas,PAD,PAD);
+      ctx.strokeStyle="#ccc";ctx.lineWidth=2;
+      ctx.strokeRect(1,1,final.width-2,final.height-2);
+      ctx.fillStyle="rgba(150,150,150,0.5)";
+      ctx.font=`${Math.round(final.width*0.011)}px Arial`;
+      ctx.textAlign="right";
+      ctx.fillText(
+        `QuoteMaster · ${new Date().toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric"})}`,
+        final.width-PAD,final.height-8
+      );
+
+      const clientName=(doc.preparedFor||"quotation").replace(/[^a-z0-9]/gi,"_").toLowerCase();
+      const dateStr=new Date().toISOString().slice(0,10);
+      const a=document.createElement("a");
+      a.download=`quotation_${clientName}_${dateStr}.png`;
+      a.href=final.toDataURL("image/png",1.0);
+      document.body.appendChild(a);a.click();document.body.removeChild(a);
+      flash("✅ Image downloaded!");
+    }catch(e){
+      console.error(e);flash("❌ Export failed: "+e.message);
+    }finally{setBusy(false);}
+  };
+
+  return(
+    <div style={{minHeight:"100vh",background:"#f0ede8",fontFamily:"'DM Sans',sans-serif"}}>
+      {/* Topbar */}
+      <div style={{background:"#1a2d45",borderBottom:"1px solid rgba(245,200,66,0.2)",
+        position:"sticky",top:0,zIndex:100,boxShadow:"0 2px 12px rgba(0,0,0,.3)"}}>
+        <div style={{maxWidth:960,margin:"0 auto",padding:"0 14px",display:"flex",
+          alignItems:"center",height:52,gap:8,flexWrap:"wrap"}}>
+          <img src={doc.logo||LOGO_URL} alt="Logo" style={{width:34,height:34,objectFit:"contain",
+            borderRadius:"50%",border:"1px solid rgba(245,200,66,0.3)",background:"#fff",padding:2}}
+            onError={e=>e.target.src=LOGO_URL}/>
+          <button onClick={onBackToDash} style={{background:"none",border:"none",color:"#f5c842",
+            cursor:"pointer",fontWeight:700,fontSize:13,fontFamily:"inherit",
+            display:"flex",alignItems:"center",gap:4}}>← Dashboard</button>
+          <div style={{width:1,height:20,background:"rgba(255,255,255,0.12)"}}/>
+          <span style={{color:"#64748b",fontSize:12,flex:1,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
+            {doc.title.length>40?doc.title.slice(0,40)+"…":doc.title}
+          </span>
+          <select value={doc.status} onChange={e=>onDocChange({...doc,status:e.target.value})}
+            style={{background:"rgba(255,255,255,0.08)",border:"1px solid rgba(255,255,255,0.15)",borderRadius:6,
+              padding:"4px 8px",color:"#e2e8f0",fontSize:12,outline:"none",cursor:"pointer",fontFamily:"inherit"}}>
+            {["draft","sent","accepted","rejected","paid"].map(s=>(
+              <option key={s} value={s} style={{background:"#1a2d45"}}>
+                {s.charAt(0).toUpperCase()+s.slice(1)}
+              </option>
+            ))}
+          </select>
+          <select value={doc.currency} onChange={e=>onDocChange({...doc,currency:e.target.value})}
+            style={{background:"rgba(255,255,255,0.08)",border:"1px solid rgba(255,255,255,0.15)",borderRadius:6,
+              padding:"4px 8px",color:"#e2e8f0",fontSize:12,outline:"none",cursor:"pointer",fontFamily:"inherit"}}>
+            {CURRENCIES.map(c=>(
+              <option key={c.code} value={c.code} style={{background:"#1a2d45"}}>{c.code} {c.sym}</option>
+            ))}
+          </select>
+          <Btn onClick={()=>onDocChange({...doc,sections:[...doc.sections,blankSec(`SECTION ${doc.sections.length+1}`)]})}
+            color="#2c7a4b" style={{fontSize:11,padding:"4px 10px"}}>+ Section</Btn>
+          {msg&&<span style={{fontSize:11,fontWeight:700,
+            color:msg.startsWith("✅")?"#4ade80":msg.startsWith("❌")?"#f87171":"#f5c842",
+            maxWidth:140,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{msg}</span>}
+          <Btn onClick={saveDoc} color="#f5c842" text="#0f1923" style={{fontSize:12,padding:"5px 13px",fontWeight:700}}>💾 Save</Btn>
+          <Btn onClick={printPDF} color="rgba(255,255,255,0.08)" text="#e2e8f0"
+            style={{fontSize:12,padding:"5px 13px",border:"1px solid rgba(255,255,255,0.15)"}}>🖨 PDF</Btn>
+          <Btn onClick={saveAsImage} disabled={busy} color={busy?"#4a2a8a":"#7c3aed"}
+            style={{fontSize:12,padding:"5px 13px",fontWeight:700,
+              boxShadow:busy?"none":"0 0 12px rgba(124,58,237,0.4)",
+              border:"1px solid rgba(167,139,250,0.3)"}}>
+            {busy?<span className="spin">⟳</span>:"⬇"} {busy?"Saving…":"Image"}
+          </Btn>
+        </div>
+      </div>
+
+      {/* Logo upload banner */}
+      <div className="np" style={{maxWidth:960,margin:"10px auto 0",padding:"0 14px"}}>
+        <div style={{background:"linear-gradient(135deg,rgba(26,45,69,0.97),rgba(15,25,35,0.97))",
+          border:"1px dashed rgba(245,200,66,0.4)",borderRadius:10,
+          padding:"12px 18px",display:"flex",alignItems:"center",gap:14,flexWrap:"wrap"}}>
+          <div style={{position:"relative",flexShrink:0}}>
+            <img src={doc.logo||LOGO_URL} alt="Logo"
+              style={{width:52,height:52,objectFit:"contain",borderRadius:"50%",
+                border:"2px solid rgba(245,200,66,0.4)",background:"#fff",padding:3}}
+              onError={e=>e.target.src=LOGO_URL}/>
+            {doc.logo&&(
+              <button onClick={()=>onDocChange({...doc,logo:null})}
+                style={{position:"absolute",top:-3,right:-3,width:17,height:17,
+                  background:"#c0392b",border:"none",borderRadius:"50%",color:"#fff",
+                  fontSize:9,cursor:"pointer",fontWeight:700,
+                  display:"flex",alignItems:"center",justifyContent:"center"}}>✕</button>
+            )}
+          </div>
+          <div style={{flex:1,minWidth:140}}>
+            <div style={{color:"#f5c842",fontWeight:700,fontSize:13,marginBottom:2}}>🖼 Quotation Logo</div>
+            <div style={{color:"#4a5568",fontSize:11,lineHeight:1.4}}>
+              {doc.logo?"✅ Custom logo active — will appear in exports.":"Using default logo. Upload your own to brand this quotation."}
+            </div>
+          </div>
+          <label style={{background:"linear-gradient(135deg,#1e4d8c,#1a3a5c)",color:"#fff",
+            border:"1px solid rgba(245,200,66,0.3)",borderRadius:8,padding:"9px 16px",
+            fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",
+            display:"inline-flex",alignItems:"center",gap:6,
+            boxShadow:"0 2px 10px rgba(0,0,0,.3)",whiteSpace:"nowrap"}}
+            onMouseOver={e=>e.currentTarget.style.filter="brightness(1.2)"}
+            onMouseOut={e=>e.currentTarget.style.filter="none"}>
+            📤 {doc.logo?"Change Logo":"Upload Logo"}
+            <input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+              style={{display:"none"}}
+              onChange={e=>{
+                const file=e.target.files[0];
+                if(!file)return;
+                if(file.size>5*1024*1024){alert("Max 5MB.");return;}
+                const r=new FileReader();
+                r.onload=ev=>onDocChange({...doc,logo:ev.target.result});
+                r.readAsDataURL(file);
+                e.target.value="";
+              }}/>
+          </label>
+          {doc.logo&&(
+            <button onClick={()=>onDocChange({...doc,logo:null})}
+              style={{background:"rgba(192,57,43,0.12)",color:"#fca5a5",
+                border:"1px solid rgba(192,57,43,0.3)",borderRadius:8,
+                padding:"9px 12px",fontWeight:600,fontSize:12,cursor:"pointer",
+                fontFamily:"'DM Sans',sans-serif",whiteSpace:"nowrap"}}>✕ Remove</button>
+          )}
+        </div>
+      </div>
+
+      {/* Document */}
+      <div style={{maxWidth:960,margin:"0 auto",padding:"14px 14px 0",overflowX:"auto"}}>
+        <QuotationDoc doc={doc} onChange={onDocChange} docRef={docRef}/>
+      </div>
+
+      {/* Download panel */}
+      <div style={{maxWidth:960,margin:"0 auto",padding:"18px 14px 60px"}}>
+        <div style={{background:"linear-gradient(135deg,#1a1035,#2d1b69,#1a1035)",
+          border:"1px solid rgba(167,139,250,0.35)",borderRadius:14,
+          padding:"20px 24px",display:"flex",alignItems:"center",gap:20,flexWrap:"wrap",
+          boxShadow:"0 4px 30px rgba(124,58,237,0.2)"}}>
+          <div style={{flex:1,minWidth:180}}>
+            <div style={{fontFamily:"'Crimson Pro',serif",fontSize:18,fontWeight:700,
+              color:"#c4b5fd",marginBottom:4}}>📥 Download Quotation as Image</div>
+            <div style={{fontSize:12,color:"#6d5f9e",lineHeight:1.5}}>
+              High-resolution PNG (3× scale) — share via WhatsApp, email, or print.
+              {doc.preparedFor&&<><br/>Client: <strong style={{color:"#a78bfa"}}>{doc.preparedFor}</strong></>}
+            </div>
+          </div>
+          <div style={{display:"flex",flexDirection:"column",gap:10,minWidth:190}}>
+            <button onClick={saveAsImage} disabled={busy} style={{
+              background:busy?"#3b1f7a":"linear-gradient(135deg,#7c3aed,#4f46e5)",
+              color:"#fff",border:"none",borderRadius:10,padding:"13px 24px",
+              fontWeight:800,fontSize:15,cursor:busy?"not-allowed":"pointer",
+              fontFamily:"'DM Sans',sans-serif",display:"flex",alignItems:"center",
+              justifyContent:"center",gap:8,
+              boxShadow:busy?"none":"0 4px 20px rgba(124,58,237,0.5)",
+              transition:"all .2s",opacity:busy?.7:1,
+            }}>
+              {busy?<><span className="spin" style={{fontSize:18}}>⟳</span> Generating…</>
+                :<><span style={{fontSize:20}}>⬇</span> Download Image (PNG)</>}
+            </button>
+            <button onClick={printPDF} style={{
+              background:"rgba(255,255,255,0.05)",color:"#c4b5fd",
+              border:"1px solid rgba(167,139,250,0.25)",borderRadius:10,
+              padding:"9px 20px",fontWeight:600,fontSize:13,cursor:"pointer",
+              fontFamily:"'DM Sans',sans-serif",display:"flex",
+              alignItems:"center",justifyContent:"center",gap:6,
+            }}>🖨 Print / Export PDF</button>
+          </div>
+        </div>
+        {busy&&(
+          <div style={{marginTop:10,height:4,background:"rgba(255,255,255,0.07)",borderRadius:2,overflow:"hidden"}}>
+            <div className="shimmer" style={{height:"100%",borderRadius:2}}/>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── ROOT APP ──────────────────────────────────────────────────────────────────
+function App(){
+  const [session,setSession]=useState(()=>LS.get("qm_session",null));
+  const [saved,setSaved]=useState(()=>LS.get("qm_saved",[]));
+  const [activeDoc,setActiveDoc]=useState(()=>LS.get("qm_active",null));
+  const [view,setView]=useState(()=>LS.get("qm_session",null)?"dashboard":"login");
+
+  useEffect(()=>{LS.set("qm_saved",saved);},[saved]);
+  useEffect(()=>{if(activeDoc)LS.set("qm_active",activeDoc);},[activeDoc]);
+  useEffect(()=>{LS.set("qm_session",session);},[session]);
+
+  const login=(s)=>{setSession(s);setView("dashboard");};
+  const logout=()=>{setSession(null);setActiveDoc(null);setView("login");};
+  const saveDoc=(d)=>{
+    setSaved(prev=>prev.some(x=>x.id===d.id)?prev.map(x=>x.id===d.id?d:x):[d,...prev]);
+    setActiveDoc(d);
+  };
+  const deleteDoc=(id)=>setSaved(prev=>prev.filter(d=>d.id!==id));
+  const openEditor=(d)=>{setActiveDoc(d);setView("editor");};
+  const newDoc=()=>{const d=blankDoc();setActiveDoc(d);setView("editor");};
+
+  if(!session||view==="login") return <LoginPage onLogin={login}/>;
+
+  if(view==="editor"&&activeDoc) return(
+    <EditorPage doc={activeDoc} onDocChange={setActiveDoc}
+      onSave={saveDoc} onBackToDash={()=>setView("dashboard")}/>
+  );
+
+  return(
+    <div style={{minHeight:"100vh",background:"#0f1923"}}>
+      <nav style={{background:"#0d1824",borderBottom:"1px solid rgba(245,200,66,0.1)",
+        boxShadow:"0 2px 10px rgba(0,0,0,.4)"}}>
+        <div style={{maxWidth:1100,margin:"0 auto",padding:"0 20px",
+          display:"flex",alignItems:"center",height:54,gap:10}}>
+          <img src={LOGO_URL} alt="Logo" style={{width:36,height:36,objectFit:"contain",borderRadius:"50%",
+            border:"1px solid rgba(245,200,66,0.3)",background:"#fff",padding:3}}
+            onError={e=>e.target.style.display="none"}/>
+          <span style={{fontFamily:"'Crimson Pro',serif",color:"#f5c842",fontSize:20,
+            fontWeight:700,letterSpacing:.5,flex:1}}>
+            QuoteMaster <span style={{fontSize:11,color:"#2d3748",fontFamily:"'DM Sans',sans-serif",fontWeight:400}}>CMS</span>
+          </span>
+          <span style={{fontSize:12,color:"#2d3748"}}>
+            🟢 {session.username} · <span style={{color:"#1a2d45"}}>Admin</span>
+          </span>
+        </div>
+      </nav>
+      <Dashboard saved={saved} onNew={newDoc} onEdit={openEditor}
+        onDelete={deleteDoc} onLogout={logout} session={session}/>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
